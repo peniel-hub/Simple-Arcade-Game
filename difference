@@ -1,0 +1,886 @@
+import pygame
+import sys
+import json
+import os
+import random
+
+# Initialize Pygame and its font module
+pygame.init()
+pygame.font.init()
+
+# Constants
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+DATA_FILE = "user_data.json"
+
+
+# THEME SCHEMES DATA (BLACK CORNERS & BORDERS)
+
+THEMES = [
+    {
+        "NAME": "Dark",
+        "SPLASH_BG": (15, 15, 15),       # Solid Black
+        "GAME_BG": (20, 20, 20),         # Dark Gray-Black
+        "PANEL": (30, 30, 30),           # Dark Charcoal Panel
+        "BORDER_DEFAULT": (0, 0, 0),     # Black Borders
+        "BORDER_ACTIVE": (241, 196, 15), # Yellow Accent for Dark Mode active fields
+        "TEXT_MAIN": (240, 240, 240),    # Bright Text
+        "TEXT_MUTED": (150, 150, 150),
+        "SHADOW_3D": (0, 0, 0)           # Black Shadow for hard retro style
+    },
+    {
+        "NAME": "Light",
+        "SPLASH_BG": (185, 215, 240),    # Colors appear here
+        "GAME_BG": (210, 230, 250),      
+        "PANEL": (255, 255, 255),        
+        "BORDER_DEFAULT": (0, 0, 0),     # Black Borders
+        "BORDER_ACTIVE": (30, 120, 200),
+        "TEXT_MAIN": (20, 50, 90),       
+        "TEXT_MUTED": (100, 130, 160),
+        "SHADOW_3D": (0, 0, 0)           # Black Shadow
+    }
+]
+CURRENT_THEME_IDX = 0  
+
+def get_current_theme():
+    return THEMES[CURRENT_THEME_IDX]
+
+BTN_GREEN = (46, 204, 113)
+BTN_BLUE = (41, 128, 185)
+BTN_RED = (231, 76, 60)
+SHAPE_YELLOW = (241, 196, 15)
+
+# Global Top-Right Theme Button Rect
+THEME_TOGGLE_RECT = pygame.Rect(SCREEN_WIDTH - 70, 20, 50, 40)
+
+# Typography
+FONT_TITLE = pygame.font.SysFont(["Segoe UI", "Helvetica", "Arial"], 44, bold=True)
+FONT_SUBTITLE = pygame.font.SysFont(["Segoe UI", "Helvetica", "Arial"], 26, bold=True)
+FONT_BODY = pygame.font.SysFont(["Segoe UI", "Helvetica", "Arial"], 20, bold=True)
+FONT_SMALL = pygame.font.SysFont(["Segoe UI", "Helvetica", "Arial"], 16, italic=True)
+
+BALL_COLORS = [
+    ("WHITE", (240, 244, 248)),
+    ("RED", (231, 76, 60)),
+    ("GREEN", (46, 204, 113)),
+    ("BLUE", (52, 152, 219)),
+    ("YELLOW", (241, 196, 15))
+]
+BG_COLORS = [
+    ("SKY", (210, 230, 250)), ("MINT", (210, 250, 230)), 
+    ("PEACH", (255, 230, 210)), ("LAVENDER", (230, 210, 250)),
+    ("CREAM", (255, 250, 210)), ("GRAY", (220, 220, 220))
+]
+SELECTED_BG_IDX = 3
+SELECTED_BALL_COLOR_IDX = 0
+
+CURRENT_USER = None
+
+# 3D EXTRUSION DRAWING UTILITY
+
+def draw_3d_panel(screen, rect, base_color, border_color, depth=8):
+    theme = get_current_theme()
+    shadow_rect = pygame.Rect(rect.x + depth, rect.y + depth, rect.width, rect.height)
+    # Shadows are black
+    pygame.draw.rect(screen, (0, 0, 0), shadow_rect, border_radius=10)
+    
+    pygame.draw.rect(screen, base_color, rect, border_radius=10)
+    pygame.draw.rect(screen, (0, 0, 0), rect, 2, border_radius=10)  # Solid black border outline
+
+
+def draw_3d_button(screen, rect, base_color, text_surface, text_color, depth=5):
+    shadow_rect = pygame.Rect(rect.x + depth, rect.y + depth, rect.width, rect.height)
+    pygame.draw.rect(screen, (0, 0, 0), shadow_rect, border_radius=6)
+    
+    pygame.draw.rect(screen, base_color, rect, border_radius=6)
+    pygame.draw.rect(screen, (0, 0, 0), rect, 2, border_radius=6)  # Solid black button border
+    
+    screen.blit(text_surface, (rect.x + (rect.width // 2 - text_surface.get_width() // 2), 
+                               rect.y + (rect.height // 2 - text_surface.get_height() // 2)))
+
+# Global corner theme toggle rendering helper
+def draw_global_theme_button(screen):
+    theme = get_current_theme()
+    icon_text = "🌙" if CURRENT_THEME_IDX == 0 else "☀️"
+    icon_surf = FONT_BODY.render(icon_text, True, theme["TEXT_MAIN"])
+    
+    bg_color = (40, 40, 40) if CURRENT_THEME_IDX == 0 else (235, 240, 250)
+    draw_3d_button(screen, THEME_TOGGLE_RECT, bg_color, icon_surf, theme["TEXT_MAIN"], depth=3)
+
+# DATABASE STORAGE CORE (FIXED CRASH)
+
+def load_all_users():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r") as f: 
+                return json.load(f)
+        except: 
+            return {}
+    return {}
+
+def save_user_credentials(username, password):
+    database = load_all_users()
+    clean_name = username.strip()
+    database[clean_name] = {"password": password, "high_score": 0}
+    with open(DATA_FILE, "w") as f: 
+        json.dump(database, f, indent=4)
+
+def update_high_score(username, new_score):
+    database = load_all_users()
+    clean_name = username.strip()
+    if clean_name in database:
+        user_data = database[clean_name]
+        if isinstance(user_data, str):
+            user_data = {"password": user_data, "high_score": 0}
+            
+        current_record = user_data.get("high_score", 0)
+        if new_score > current_record:
+            user_data["high_score"] = new_score
+            database[clean_name] = user_data
+            with open(DATA_FILE, "w") as f: 
+                json.dump(database, f, indent=4)
+            return True, new_score
+        return False, current_record
+    return False, 0
+
+# 0. WELCOME SPLASH SCREEN CLASS 
+
+class SplashScreen:
+    def __init__(self):
+        self.start_time = pygame.time.get_ticks()
+        self.duration = 3000  
+        self.alpha = 0        
+
+    def handle_event(self, event):
+        if event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                return "LOGIN"
+        return "SPLASH"
+
+    def update(self):
+        current_time = pygame.time.get_ticks()
+        elapsed = current_time - self.start_time
+        if elapsed >= self.duration:
+            return "LOGIN"
+        if elapsed < 1500:
+            self.alpha = int((elapsed / 1500) * 255)
+        else:
+            self.alpha = 255
+        return "SPLASH"
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        screen.fill(theme["SPLASH_BG"])
+        
+        welcome_surface = FONT_TITLE.render("GET READY TO PLAY!", True, SHAPE_YELLOW)
+        sub_surface = FONT_SUBTITLE.render("Opening up the arcade...", True, theme["TEXT_MAIN"])
+        skip_surface = FONT_SMALL.render("Press SPACE to skip intro", True, theme["TEXT_MUTED"])
+        
+        temp_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        welcome_shadow = FONT_TITLE.render("GET READY TO PLAY!", True, (0, 0, 0))
+        
+        temp_surf.blit(welcome_shadow, (SCREEN_WIDTH // 2 - welcome_surface.get_width() // 2 + 4, SCREEN_HEIGHT // 2 - 50 + 4))
+        temp_surf.blit(welcome_surface, (SCREEN_WIDTH // 2 - welcome_surface.get_width() // 2, SCREEN_HEIGHT // 2 - 50))
+        temp_surf.blit(sub_surface, (SCREEN_WIDTH // 2 - sub_surface.get_width() // 2, SCREEN_HEIGHT // 2 + 20))
+        temp_surf.blit(skip_surface, (SCREEN_WIDTH // 2 - skip_surface.get_width() // 2, SCREEN_HEIGHT - 60))
+        
+        temp_surf.set_alpha(self.alpha)
+        screen.blit(temp_surf, (0, 0))
+
+
+# 1. LOGIN SCREEN CLASS (CRASH-PROOFED)
+
+class LoginScreen:
+    def __init__(self):
+        self.username = ""
+        self.password = ""
+        self.active_field = "username"
+        self.error_message = ""
+
+        self.card_rect = pygame.Rect(200, 50, 400, 480)
+        self.username_rect = pygame.Rect(240, 160, 320, 50)
+        self.password_rect = pygame.Rect(240, 240, 320, 50)
+        self.submit_btn_rect = pygame.Rect(240, 320, 320, 50)
+        self.go_to_signup_rect = pygame.Rect(240, 395, 320, 45)
+
+        self.cursor_visible = True
+        self.cursor_timer = 0
+
+    def handle_event(self, event):
+        global CURRENT_THEME_IDX
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            mouse_pos = event.pos
+            if THEME_TOGGLE_RECT.collidepoint(mouse_pos):
+                CURRENT_THEME_IDX = (CURRENT_THEME_IDX + 1) % len(THEMES)
+                return "LOGIN"
+            if self.username_rect.collidepoint(mouse_pos):
+                self.active_field = "username"
+                self.cursor_visible = True
+            elif self.password_rect.collidepoint(mouse_pos):
+                self.active_field = "password"
+                self.cursor_visible = True
+            elif self.submit_btn_rect.collidepoint(mouse_pos):
+                return self.validate_login()
+            elif self.go_to_signup_rect.collidepoint(mouse_pos):
+                self.error_message = ""
+                return "SIGNUP"
+
+        elif event.type == pygame.KEYDOWN:
+            self.cursor_visible = True
+            self.cursor_timer = 0
+
+            if event.key == pygame.K_TAB:
+                self.active_field = "password" if self.active_field == "username" else "username"
+            elif event.key == pygame.K_BACKSPACE:
+                if self.active_field == "username": self.username = self.username[:-1]
+                else: self.password = self.password[:-1]
+            elif event.key == pygame.K_RETURN:
+                return self.validate_login()
+            else:
+                if event.unicode.isprintable() and event.unicode != "":
+                    if self.active_field == "username":
+                        if len(self.username) < 14: self.username += event.unicode
+                    else:
+                        if len(self.password) < 14: self.password += event.unicode
+        return "LOGIN"
+
+    def validate_login(self):
+        global CURRENT_USER
+        database = load_all_users()
+        clean_name = self.username.strip()
+        
+        if clean_name not in database:
+            self.error_message = "No account found! Create one below."
+            return "LOGIN"
+        
+        user_data = database[clean_name]
+        # Clean data fallback to prevent type attribute crashes
+        stored_password = user_data if isinstance(user_data, str) else user_data.get("password", "")
+
+        if stored_password == self.password:
+            self.error_message = ""
+            CURRENT_USER = clean_name
+            return "MAIN_MENU"
+        else:
+            self.error_message = "Invalid Username or Password!"
+            return "LOGIN"
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        screen.fill(theme["SPLASH_BG"])
+        
+        self.cursor_timer += 1
+        if self.cursor_timer >= 30:
+            self.cursor_visible = not self.cursor_visible
+            self.cursor_timer = 0
+
+        draw_3d_panel(screen, self.card_rect, theme["PANEL"], (0, 0, 0), depth=10)
+
+        title_text = FONT_TITLE.render("Arcade Login", True, theme["TEXT_MAIN"])
+        screen.blit(title_text, (SCREEN_WIDTH // 2 - title_text.get_width() // 2, 80))
+
+        bg_input = (45, 45, 45) if CURRENT_THEME_IDX == 0 else (235, 240, 250)
+
+        # Username Input
+        u_border = theme["BORDER_ACTIVE"] if self.active_field == "username" else (0, 0, 0)
+        pygame.draw.rect(screen, bg_input, self.username_rect, border_radius=8)
+        pygame.draw.rect(screen, u_border, self.username_rect, 2, border_radius=8)
+        u_label = FONT_BODY.render(f"User: {self.username}", True, theme["TEXT_MAIN"])
+        screen.blit(u_label, (self.username_rect.x + 15, self.username_rect.y + 12))
+
+        if self.active_field == "username" and self.cursor_visible:
+            cursor_x = self.username_rect.x + 15 + u_label.get_width() + 2
+            pygame.draw.line(screen, theme["TEXT_MAIN"], (cursor_x, self.username_rect.y + 12), (cursor_x, self.username_rect.y + 36), 2)
+
+        # Password Input
+        p_border = theme["BORDER_ACTIVE"] if self.active_field == "password" else (0, 0, 0)
+        pygame.draw.rect(screen, bg_input, self.password_rect, border_radius=8)
+        pygame.draw.rect(screen, p_border, self.password_rect, 2, border_radius=8)
+        masked_pass = "•" * len(self.password)
+        p_label = FONT_BODY.render(f"Pass: {masked_pass}", True, theme["TEXT_MAIN"])
+        screen.blit(p_label, (self.password_rect.x + 15, self.password_rect.y + 12))
+
+        if self.active_field == "password" and self.cursor_visible:
+            cursor_x = self.password_rect.x + 15 + p_label.get_width() + 2
+            pygame.draw.line(screen, theme["TEXT_MAIN"], (cursor_x, self.password_rect.y + 12), (cursor_x, self.password_rect.y + 36), 2)
+
+        btn_txt_surface = FONT_SUBTITLE.render("LOG IN", True, (255, 255, 255))
+        draw_3d_button(screen, self.submit_btn_rect, BTN_GREEN, btn_txt_surface, (255, 255, 255))
+
+        reg_txt_surface = FONT_BODY.render("Register New Account", True, theme["TEXT_MUTED"])
+        draw_3d_button(screen, self.go_to_signup_rect, bg_input, reg_txt_surface, theme["TEXT_MUTED"])
+
+        if self.error_message:
+            err_text = FONT_BODY.render(self.error_message, True, BTN_RED)
+            screen.blit(err_text, (SCREEN_WIDTH // 2 - err_text.get_width() // 2, 460))
+        
+        draw_global_theme_button(screen)
+
+
+# 2. SIGNUP SCREEN CLASS
+class SignupScreen:
+    def __init__(self):
+        self.username = ""
+        self.password = ""
+        self.active_field = "username"
+        self.message = ""
+        self.message_color = BTN_GREEN
+
+        self.card_rect = pygame.Rect(200, 50, 400, 480)
+        self.username_rect = pygame.Rect(240, 160, 320, 50)
+        self.password_rect = pygame.Rect(240, 240, 320, 50)
+        self.submit_btn_rect = pygame.Rect(240, 320, 320, 50)
+        self.go_to_login_rect = pygame.Rect(240, 395, 320, 45)
+
+        self.cursor_visible = True
+        self.cursor_timer = 0
+
+    def handle_event(self, event):
+        global CURRENT_THEME_IDX
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            mouse_pos = event.pos
+            if THEME_TOGGLE_RECT.collidepoint(mouse_pos):
+                CURRENT_THEME_IDX = (CURRENT_THEME_IDX + 1) % len(THEMES)
+                return "SIGNUP"
+            if self.username_rect.collidepoint(mouse_pos):
+                self.active_field = "username"
+                self.cursor_visible = True
+            elif self.password_rect.collidepoint(mouse_pos):
+                self.active_field = "password"
+                self.cursor_visible = True
+            elif self.submit_btn_rect.collidepoint(mouse_pos):
+                return self.register_and_login()
+            elif self.go_to_login_rect.collidepoint(mouse_pos):
+                self.message = ""
+                return "LOGIN"
+
+        elif event.type == pygame.KEYDOWN:
+            self.cursor_visible = True
+            self.cursor_timer = 0
+
+            if event.key == pygame.K_TAB:
+                self.active_field = "password" if self.active_field == "username" else "username"
+            elif event.key == pygame.K_BACKSPACE:
+                if self.active_field == "username": self.username = self.username[:-1]
+                else: self.password = self.password[:-1]
+            elif event.key == pygame.K_RETURN:
+                return self.register_and_login()
+            else:
+                if event.unicode.isprintable() and event.unicode != "":
+                    if self.active_field == "username":
+                        if len(self.username) < 14: self.username += event.unicode
+                    else:
+                        if len(self.password) < 14: self.password += event.unicode
+        return "SIGNUP"
+
+    def register_and_login(self):
+        global CURRENT_USER
+        clean_name = self.username.strip()
+        if clean_name == "" or self.password.strip() == "":
+            self.message = "Fields cannot be blank!"
+            self.message_color = BTN_RED
+            return "SIGNUP"
+        
+        database = load_all_users()
+        if clean_name in database:
+            self.message = "Username already exists!"
+            self.message_color = BTN_RED
+            return "SIGNUP"
+
+        save_user_credentials(self.username, self.password)
+        CURRENT_USER = clean_name
+        self.message = ""
+        self.username = ""
+        self.password = ""
+        return "MAIN_MENU"
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        screen.fill(theme["SPLASH_BG"])
+        
+        self.cursor_timer += 1
+        if self.cursor_timer >= 30:
+            self.cursor_visible = not self.cursor_visible
+            self.cursor_timer = 0
+
+        draw_3d_panel(screen, self.card_rect, theme["PANEL"], (0, 0, 0), depth=10)
+
+        title_text = FONT_TITLE.render("Create Profile", True, theme["TEXT_MAIN"])
+        screen.blit(title_text, (SCREEN_WIDTH // 2 - title_text.get_width() // 2, 80))
+
+        bg_input = (45, 45, 45) if CURRENT_THEME_IDX == 0 else (235, 240, 250)
+
+        # Username Field
+        u_border = theme["BORDER_ACTIVE"] if self.active_field == "username" else (0, 0, 0)
+        pygame.draw.rect(screen, bg_input, self.username_rect, border_radius=8)
+        pygame.draw.rect(screen, u_border, self.username_rect, 2, border_radius=8)
+        u_label = FONT_BODY.render(f"New User: {self.username}", True, theme["TEXT_MAIN"])
+        screen.blit(u_label, (self.username_rect.x + 15, self.username_rect.y + 12))
+
+        if self.active_field == "username" and self.cursor_visible:
+            cursor_x = self.username_rect.x + 15 + u_label.get_width() + 2
+            pygame.draw.line(screen, theme["TEXT_MAIN"], (cursor_x, self.username_rect.y + 12), (cursor_x, self.username_rect.y + 36), 2)
+
+        # Password Field
+        p_border = theme["BORDER_ACTIVE"] if self.active_field == "password" else (0, 0, 0)
+        pygame.draw.rect(screen, bg_input, self.password_rect, border_radius=8)
+        pygame.draw.rect(screen, p_border, self.password_rect, 2, border_radius=8)
+        p_label = FONT_BODY.render(f"New Pass: {self.password}", True, theme["TEXT_MAIN"])
+        screen.blit(p_label, (self.password_rect.x + 15, self.password_rect.y + 12))
+
+        if self.active_field == "password" and self.cursor_visible:
+            cursor_x = self.password_rect.x + 15 + p_label.get_width() + 2
+            pygame.draw.line(screen, theme["TEXT_MAIN"], (cursor_x, self.password_rect.y + 12), (cursor_x, self.password_rect.y + 36), 2)
+
+        btn_txt_surface = FONT_SUBTITLE.render("REGISTER & PLAY", True, (255, 255, 255))
+        draw_3d_button(screen, self.submit_btn_rect, BTN_BLUE, btn_txt_surface, (255, 255, 255))
+
+        back_txt_surface = FONT_BODY.render("« Cancel Registration", True, theme["TEXT_MUTED"])
+        draw_3d_button(screen, self.go_to_login_rect, bg_input, back_txt_surface, theme["TEXT_MUTED"])
+
+        if self.message:
+            msg_text = FONT_BODY.render(self.message, True, self.message_color)
+            screen.blit(msg_text, (SCREEN_WIDTH // 2 - msg_text.get_width() // 2, 460))
+            
+        draw_global_theme_button(screen)
+
+# 3. AUTHENTICATED MAIN HUB MENU SCREEN
+
+class MainHubScreen:
+    def __init__(self):
+        self.card_rect = pygame.Rect(200, 80, 400, 440)
+        self.play_rect = pygame.Rect(240, 180, 320, 55)
+        self.settings_rect = pygame.Rect(240, 260, 320, 55)
+        self.how_to_play_rect = pygame.Rect(240, 340, 320, 55)
+        self.logout_rect = pygame.Rect(240, 430, 320, 45)
+
+    def handle_event(self, event):
+        global CURRENT_THEME_IDX
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            pos = event.pos
+            if THEME_TOGGLE_RECT.collidepoint(pos):
+                CURRENT_THEME_IDX = (CURRENT_THEME_IDX + 1) % len(THEMES)
+                return "MAIN_MENU"
+            if self.play_rect.collidepoint(pos): return "GAMEPLAY"  
+            elif self.settings_rect.collidepoint(pos): return "SETTINGS"
+            elif self.how_to_play_rect.collidepoint(pos): return "HOW_TO_PLAY"
+            elif self.logout_rect.collidepoint(pos):
+                global CURRENT_USER
+                CURRENT_USER = None
+                return "LOGIN"
+        return "MAIN_MENU"
+    
+    def draw(self, screen):
+        theme = get_current_theme()
+        
+        # FIX: Force dark page if theme is dark, otherwise use custom background color
+        if CURRENT_THEME_IDX == 0:
+            screen.fill(theme["GAME_BG"])
+        else:
+            screen.fill(BG_COLORS[SELECTED_BG_IDX][1])
+            
+        draw_3d_panel(screen, self.card_rect, theme["PANEL"], (0, 0, 0), depth=10)
+
+        welcome_str = f"Hello, {CURRENT_USER}!" if CURRENT_USER else "Main Menu"
+        title_text = FONT_TITLE.render(welcome_str, True, theme["TEXT_MAIN"])
+        screen.blit(title_text, (SCREEN_WIDTH // 2 - title_text.get_width() // 2, 105))
+
+        bg_btn_alt = (45, 45, 45) if CURRENT_THEME_IDX == 0 else (235, 240, 250)
+
+        menu_items = [
+            (self.play_rect, "START GAME", BTN_GREEN, (255, 255, 255), True),
+            (self.settings_rect, "SETTINGS", BTN_BLUE, (255, 255, 255), True),
+            (self.how_to_play_rect, "HOW TO PLAY", bg_btn_alt, theme["TEXT_MAIN"], False),
+            (self.logout_rect, "Log Out", theme["PANEL"], BTN_RED, False)
+        ]
+
+        for rect, label, bg, text_col, is_large in menu_items:
+            lbl_surface = FONT_SUBTITLE.render(label, True, text_col) if is_large else FONT_BODY.render(label, True, text_col)
+            draw_3d_button(screen, rect, bg, lbl_surface, text_col, depth=6)
+            
+        draw_global_theme_button(screen)
+
+
+# 4. CONFIGURATION SETTINGS SCREEN
+class SettingsScreen:
+    def __init__(self):
+        # Base panel layouts
+        self.card_rect = pygame.Rect(150, 80, 500, 440)
+        self.ball_col_rect = pygame.Rect(200, 180, 400, 55)
+        self.bg_row_rect = pygame.Rect(200, 260, 400, 55)
+        self.back_rect = pygame.Rect(250, 390, 300, 55)
+        
+        # Upper Right Theme Toggle Button Hitbox (Matches your global rectangle placement)
+        self.theme_toggle_rect = pygame.Rect(SCREEN_WIDTH - 70, 20, 50, 40)
+
+    def handle_event(self, event):
+        global SELECTED_BALL_COLOR_IDX, SELECTED_BG_IDX, CURRENT_THEME_IDX
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            pos = event.pos
+            
+            # 1. Master Theme Toggle Box (Upper Right Corner Clicked)
+            if self.theme_toggle_rect.collidepoint(pos):
+                CURRENT_THEME_IDX = (CURRENT_THEME_IDX + 1) % len(THEMES)
+            
+            # 2. Click Ball Color row
+            elif self.ball_col_rect.collidepoint(pos):
+                SELECTED_BALL_COLOR_IDX = (SELECTED_BALL_COLOR_IDX + 1) % len(BALL_COLORS)
+            
+            # 3. Click Page Theme row (Only cycles when in light mode)
+            elif self.bg_row_rect.collidepoint(pos):
+                if CURRENT_THEME_IDX != 0:  
+                    SELECTED_BG_IDX = (SELECTED_BG_IDX + 1) % len(BG_COLORS)
+                
+            # 4. Click Back Button
+            elif self.back_rect.collidepoint(pos):
+                return "MAIN_MENU"
+                
+        return "SETTINGS"
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        
+        # Manage master page coloring layer
+        if CURRENT_THEME_IDX == 0:
+            screen.fill(theme["GAME_BG"]) # Dark theme active
+        else:
+            screen.fill(BG_COLORS[SELECTED_BG_IDX][1]) # Custom light color selection active
+        
+        # --- DRAW UPPER RIGHT MASTER TOGGLE ---
+        # Toggle background box
+        pygame.draw.rect(screen, theme["PANEL"], self.theme_toggle_rect, border_radius=5)
+        pygame.draw.rect(screen, (0, 0, 0), self.theme_toggle_rect, 2, border_radius=5)
+        
+        # Toggle indicator text icon (☀️ for Light Mode option, 🌙 for Dark Mode option)
+        toggle_icon = "☀️" if CURRENT_THEME_IDX == 0 else "🌙"
+        icon_surface = FONT_BODY.render(toggle_icon, True, theme["TEXT_MAIN"])
+        icon_x = self.theme_toggle_rect.x + (self.theme_toggle_rect.width // 2) - (icon_surface.get_width() // 2)
+        icon_y = self.theme_toggle_rect.y + (self.theme_toggle_rect.height // 2) - (icon_surface.get_height() // 2)
+        screen.blit(icon_surface, (icon_x, icon_y))
+        
+        # --- MAIN PANEL GRAPHICS ---
+        draw_3d_panel(screen, self.card_rect, theme["PANEL"], (0, 0, 0), depth=10)
+        
+        title = FONT_TITLE.render("SETTINGS", True, theme["TEXT_MAIN"])
+        screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, 110))
+        
+        bg_input = (45, 45, 45) if CURRENT_THEME_IDX == 0 else (235, 240, 250)
+        
+        # Row 1: Ball Customization Layout
+        pygame.draw.rect(screen, bg_input, self.ball_col_rect, border_radius=8)
+        pygame.draw.rect(screen, (0, 0, 0), self.ball_col_rect, 2, border_radius=8)
+        
+        b_name, b_val = BALL_COLORS[SELECTED_BALL_COLOR_IDX]
+        b_lbl = FONT_BODY.render(f"Ball Color: {b_name}", True, theme["TEXT_MAIN"])
+        screen.blit(b_lbl, (self.ball_col_rect.x + 20, self.ball_col_rect.y + 15))
+        pygame.draw.circle(screen, (0, 0, 0), (self.ball_col_rect.x + 362, self.ball_col_rect.y + 29), 13)
+        pygame.draw.circle(screen, b_val, (self.ball_col_rect.x + 360, self.ball_col_rect.y + 27), 12)
+        
+        # Row 2: Page Theme Layout
+        pygame.draw.rect(screen, bg_input, self.bg_row_rect, border_radius=8)
+        pygame.draw.rect(screen, (0, 0, 0), self.bg_row_rect, 2, border_radius=8)
+        
+        if CURRENT_THEME_IDX == 0:
+            # If dark mode locked, grey out options visually
+            bg_lbl = FONT_BODY.render("Page Theme: Locked (Dark)", True, theme["TEXT_MUTED"])
+            screen.blit(bg_lbl, (self.bg_row_rect.x + 20, self.bg_row_rect.y + 15))
+            pygame.draw.circle(screen, (80, 80, 80), (self.bg_row_rect.x + 360, self.bg_row_rect.y + 27), 12)
+        else:
+            bg_name, bg_val = BG_COLORS[SELECTED_BG_IDX]
+            bg_lbl = FONT_BODY.render(f"Page Theme: {bg_name}", True, theme["TEXT_MAIN"])
+            screen.blit(bg_lbl, (self.bg_row_rect.x + 20, self.bg_row_rect.y + 15))
+            pygame.draw.circle(screen, (0, 0, 0), (self.bg_row_rect.x + 362, self.bg_row_rect.y + 29), 13)
+            pygame.draw.circle(screen, bg_val, (self.bg_row_rect.x + 360, self.bg_row_rect.y + 27), 12)
+        
+        # Row 3: Return Key Engine
+        back_txt_surface = FONT_SUBTITLE.render("BACK TO MENU", True, (255, 255, 255))
+        draw_3d_button(screen, self.back_rect, SHAPE_YELLOW, back_txt_surface, (255, 255, 255), depth=6)
+        
+# 5. HOW TO PLAY SCREEN CLASS 
+
+class InstructionScreen:
+    def __init__(self):
+        self.panel_rect = pygame.Rect(150, 80, 500, 440)
+        self.start_btn_rect = pygame.Rect(250, 430, 300, 55)
+
+    def handle_event(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.start_btn_rect.collidepoint(event.pos): return "MAIN_MENU"
+        elif event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE: return "MAIN_MENU"
+        return "STAY"
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        screen.fill(BG_COLORS[SELECTED_BG_IDX][1])
+        draw_3d_panel(screen, self.panel_rect, theme["PANEL"], (0, 0, 0), depth=10)
+
+        title_text = FONT_TITLE.render("HOW TO PLAY", True, BTN_BLUE)
+        screen.blit(title_text, (SCREEN_WIDTH // 2 - title_text.get_width() // 2, 110))
+
+        instructions = [
+            "• Use LEFT and RIGHT arrows to move the paddle.",
+            "• Bounce the ball to keep it in the air.",
+            "• Do not let the ball hit the floor.",
+        ]
+
+        y_offset = 210
+        for line in instructions:
+            text = FONT_BODY.render(line, True, theme["TEXT_MAIN"])
+            screen.blit(text, (SCREEN_WIDTH // 2 - text.get_width() // 2, y_offset))
+            y_offset += 55
+
+        btn_txt_surface = FONT_SUBTITLE.render("BACK TO MENU", True, (255, 255, 255))
+        draw_3d_button(screen, self.start_btn_rect, BTN_BLUE, btn_txt_surface, (255, 255, 255), depth=6)
+
+
+# 6. GAMEPLAY SCREEN CLASS
+
+class GameScreen:
+    def __init__(self):
+        self.paddle_width = 130
+        self.paddle_height = 18
+        self.paddle_x = (SCREEN_WIDTH - self.paddle_width) // 2
+        self.paddle_y = SCREEN_HEIGHT - 50
+        self.paddle_speed = 9
+
+        self.ball_radius = 11
+        self.ball_x = random.randint(50, SCREEN_WIDTH - 50)
+        self.ball_y = SCREEN_HEIGHT // 4
+        self.ball_dx = 4.5 * random.choice([-1, 1])   
+        self.ball_dy = 4.5   
+
+        self.score = 0
+        self.game_over = False
+        self.is_paused = False
+        self.is_new_high_score = False
+        self.personal_best = 0
+
+        self.hud_menu_rect = pygame.Rect(580, 15, 90, 35)
+        self.hud_exit_rect = pygame.Rect(685, 15, 90, 35)
+
+        self.resume_rect = pygame.Rect(300, 200, 200, 45)
+        self.main_menu_rect = pygame.Rect(300, 265, 200, 45)
+        self.pause_exit_rect = pygame.Rect(300, 330, 200, 45)
+
+        self.retry_btn_rect = pygame.Rect(230, 410, 160, 45)
+        self.gameover_menu_rect = pygame.Rect(410, 410, 160, 45)  
+
+    def handle_event(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            mouse_pos = event.pos
+            if not self.game_over and not self.is_paused:
+                if self.hud_menu_rect.collidepoint(mouse_pos):
+                    self.is_paused = True
+                    return "GAMEPLAY"
+                elif self.hud_exit_rect.collidepoint(mouse_pos):
+                    pygame.quit()
+                    sys.exit()
+            elif self.is_paused:
+                if self.resume_rect.collidepoint(mouse_pos): self.is_paused = False
+                elif self.main_menu_rect.collidepoint(mouse_pos):
+                    self.is_paused = False
+                    return "MAIN_MENU"
+                elif self.pause_exit_rect.collidepoint(mouse_pos):
+                    pygame.quit()
+                    sys.exit()
+            elif self.game_over:
+                if self.retry_btn_rect.collidepoint(mouse_pos):
+                    self.__init__()
+                    return "GAMEPLAY"
+                elif self.gameover_menu_rect.collidepoint(mouse_pos):
+                    return "MAIN_MENU"  
+
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE and not self.game_over:
+                self.is_paused = not self.is_paused
+            elif self.game_over and event.key == pygame.K_r:
+                self.__init__()
+                return "GAMEPLAY"
+        return "GAMEPLAY"
+
+    def update(self):
+        if self.game_over or self.is_paused: return
+
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_LEFT] and self.paddle_x > 0: self.paddle_x -= self.paddle_speed
+        if keys[pygame.K_RIGHT] and self.paddle_x < SCREEN_WIDTH - self.paddle_width: self.paddle_x += self.paddle_speed
+
+        self.ball_x += self.ball_dx
+        self.ball_y += self.ball_dy
+
+        if self.ball_x - self.ball_radius <= 0 or self.ball_x + self.ball_radius >= SCREEN_WIDTH: self.ball_dx *= -1
+        if self.ball_y - self.ball_radius <= 0: self.ball_dy *= -1
+
+        paddle_rect = pygame.Rect(self.paddle_x, self.paddle_y, self.paddle_width, self.paddle_height)
+        ball_rect = pygame.Rect(self.ball_x - self.ball_radius, self.ball_y - self.ball_radius, self.ball_radius*2, self.ball_radius*2)
+        
+        if ball_rect.colliderect(paddle_rect) and self.ball_dy > 0:
+            self.ball_dy *= -1
+            self.score += 1
+            self.ball_dx *= 1.04
+            self.ball_dy *= 1.04
+
+        if self.ball_y > SCREEN_HEIGHT:
+            self.game_over = True
+            if CURRENT_USER: self.is_new_high_score, self.personal_best = update_high_score(CURRENT_USER, self.score)
+            else: self.personal_best = self.score
+
+    def draw(self, screen):
+        theme = get_current_theme()
+        
+        # FIX: Keep the gameplay background matching the system rules
+        if CURRENT_THEME_IDX == 0:
+            screen.fill(theme["GAME_BG"])
+        else:
+            screen.fill(BG_COLORS[SELECTED_BG_IDX][1])
+            
+
+        # Paddle with crisp black borders
+        paddle_shadow = pygame.Rect(self.paddle_x + 4, self.paddle_y + 4, self.paddle_width, self.paddle_height)
+        pygame.draw.rect(screen, (0, 0, 0), paddle_shadow, border_radius=6)
+        pygame.draw.rect(screen, (255, 255, 255), (self.paddle_x, self.paddle_y, self.paddle_width, self.paddle_height), border_radius=6)
+        pygame.draw.rect(screen, (0, 0, 0), (self.paddle_x, self.paddle_y, self.paddle_width, self.paddle_height), 2, border_radius=6)
+        
+        ball_color = BALL_COLORS[SELECTED_BALL_COLOR_IDX][1]
+        pygame.draw.circle(screen, (0, 0, 0), (int(self.ball_x) + 3, int(self.ball_y) + 3), self.ball_radius)
+        pygame.draw.circle(screen, ball_color, (int(self.ball_x), int(self.ball_y)), self.ball_radius)
+        pygame.draw.circle(screen, (0, 0, 0), (int(self.ball_x), int(self.ball_y)), self.ball_radius, 2)
+        
+        score_text = FONT_SUBTITLE.render(f"Score: {self.score}", True, theme["TEXT_MAIN"])
+        screen.blit(score_text, (20, 15))
+
+        menu_lbl = FONT_BODY.render("MENU", True, theme["TEXT_MAIN"])
+        draw_3d_button(screen, self.hud_menu_rect, theme["PANEL"], menu_lbl, theme["TEXT_MAIN"], depth=3)
+        exit_lbl = FONT_BODY.render("EXIT", True, (255, 255, 255))
+        draw_3d_button(screen, self.hud_exit_rect, BTN_RED, exit_lbl, (255, 255, 255), depth=3)
+
+        if self.is_paused:
+            overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            overlay.fill((10, 10, 10, 160)) 
+            screen.blit(overlay, (0,0))
+
+            panel = pygame.Rect(250, 130, 300, 280)
+            draw_3d_panel(screen, panel, theme["PANEL"], (0, 0, 0), depth=8)
+
+            p_title = FONT_SUBTITLE.render("PAUSED", True, SHAPE_YELLOW)
+            screen.blit(p_title, (SCREEN_WIDTH // 2 - p_title.get_width() // 2, 150))
+
+            buttons_config = [
+                (self.resume_rect, "RESUME", BTN_GREEN, (255, 255, 255)), 
+                (self.main_menu_rect, "MAIN MENU", BTN_BLUE, (255, 255, 255)), 
+                (self.pause_exit_rect, "EXIT GAME", BTN_RED, (255, 255, 255))
+            ]
+            for rect, text, bg_col, text_col in buttons_config:
+                lbl = FONT_BODY.render(text, True, text_col)
+                draw_3d_button(screen, rect, bg_col, lbl, text_col, depth=4)
+
+        elif self.game_over:
+            overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            overlay.fill((10, 10, 10, 190))
+            screen.blit(overlay, (0,0))
+
+            panel = pygame.Rect(180, 90, 440, 410)
+            draw_3d_panel(screen, panel, theme["PANEL"], (0, 0, 0), depth=10)
+
+            go_text = FONT_TITLE.render("GAME OVER", True, BTN_RED)
+            try_again_text = FONT_BODY.render("Try Again...", True, theme["TEXT_MUTED"])
+            final_score = FONT_SUBTITLE.render(f"Final Score: {self.score}", True, theme["TEXT_MAIN"])
+            best_score = FONT_BODY.render(f"Personal Best: {self.personal_best}", True, BTN_BLUE)
+            
+            screen.blit(go_text, (SCREEN_WIDTH // 2 - go_text.get_width() // 2, 120))
+            screen.blit(try_again_text, (SCREEN_WIDTH // 2 - try_again_text.get_width() // 2, 175))
+            screen.blit(final_score, (SCREEN_WIDTH // 2 - final_score.get_width() // 2, 230))
+            screen.blit(best_score, (SCREEN_WIDTH // 2 - best_score.get_width() // 2, 280))
+            
+            if self.is_new_high_score:
+                record_text = FONT_BODY.render("★ NEW HIGH SCORE! ★", True, BTN_GREEN)
+                screen.blit(record_text, (SCREEN_WIDTH // 2 - record_text.get_width() // 2, 335))
+
+            r_txt = FONT_BODY.render("RETRY (R)", True, (255, 255, 255))
+            draw_3d_button(screen, self.retry_btn_rect, BTN_GREEN, r_txt, (255, 255, 255), depth=4)
+
+            e_txt = FONT_BODY.render("MAIN MENU", True, (255, 255, 255))
+            draw_3d_button(screen, self.gameover_menu_rect, BTN_BLUE, e_txt, (255, 255, 255), depth=4)
+
+
+
+# 7. CORE ENGINE CLASS
+
+class GameEngine:
+    def __init__(self):
+        self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        pygame.display.set_caption("Simple Arcade Game")
+        self.clock = pygame.time.Clock()  
+        
+        self.state = "SPLASH"
+        self.splash_screen = SplashScreen()
+        self.login_screen = LoginScreen()
+        self.signup_screen = SignupScreen()
+        self.main_hub_screen = MainHubScreen()
+        self.settings_screen = SettingsScreen()
+        self.how_to_play_screen = InstructionScreen()
+        self.game_screen = GameScreen()
+
+    def run(self):
+        while True:
+            state_changed = False  # FIX: Reset the flag at the start of every frame
+            
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    sys.exit()
+                
+                # If a button was already clicked this frame, skip processing other events
+                if state_changed:
+                    continue
+
+                # Save the current state before checking events
+                old_state = self.state
+
+                if self.state == "SPLASH": 
+                    self.state = self.splash_screen.handle_event(event)
+                elif self.state == "LOGIN": 
+                    self.state = self.login_screen.handle_event(event)
+                elif self.state == "SIGNUP":
+                    next_state = self.signup_screen.handle_event(event)
+                    if next_state != "SIGNUP": 
+                        self.state = next_state
+                elif self.state == "MAIN_MENU": 
+                    self.state = self.main_hub_screen.handle_event(event)
+                elif self.state == "SETTINGS": 
+                    self.state = self.settings_screen.handle_event(event)
+                elif self.state == "HOW_TO_PLAY":
+                    next_step = self.how_to_play_screen.handle_event(event)
+                    if next_step != "STAY": 
+                        self.state = next_step
+                elif self.state == "GAMEPLAY":
+                    next_state = self.game_screen.handle_event(event)
+                    if next_state != "GAMEPLAY":
+                        self.state = next_state
+                        if self.state in ("LOGIN", "MAIN_MENU"): 
+                            self.game_screen = GameScreen()
+
+                # FIX: If the state changed during this event, activate the lock
+                if self.state != old_state:
+                    state_changed = True
+
+            # Keep the original update and draw calls exactly as they were
+            if self.state == "SPLASH": 
+                self.state = self.splash_screen.update()
+            elif self.state == "GAMEPLAY": 
+                self.game_screen.update()
+
+            if self.state == "SPLASH": self.splash_screen.draw(self.screen)
+            elif self.state == "LOGIN": self.login_screen.draw(self.screen)
+            elif self.state == "SIGNUP": self.signup_screen.draw(self.screen)
+            elif self.state == "MAIN_MENU": self.main_hub_screen.draw(self.screen)
+            elif self.state == "SETTINGS": self.settings_screen.draw(self.screen)
+            elif self.state == "HOW_TO_PLAY": self.how_to_play_screen.draw(self.screen)
+            elif self.state == "GAMEPLAY": self.game_screen.draw(self.screen)
+
+            pygame.display.flip()
+            self.clock.tick(FPS)
+if __name__ == "__main__":
+    game = GameEngine()
+    game.run()
